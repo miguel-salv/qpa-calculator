@@ -29,7 +29,7 @@
       "type": "image/png"
     }
   ],
-  "theme_color": "#C41230",
+  "theme_color": "#F0F0F0",
   "background_color": "#F0F0F0",
   "display": "standalone",
   "start_url": "/"

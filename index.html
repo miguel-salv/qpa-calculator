@@ -6,9 +6,9 @@
     <title>CMU QPA Calculator</title>
     <meta
       name="description"
-      content="Calculate your QPA (Quality Point Average) for CMU courses."
+      content="Plan what-if QPA for CMU courses. Import an academic record or enter grades by hand. Nothing is uploaded."
     />
-    <meta name="theme-color" content="#C41230" />
+    <meta name="theme-color" content="#F0F0F0" />
     <meta
       name="keywords"
       content="CMU, QPA, Calculator, Carnegie Mellon University, GPA"
@@ -22,7 +22,7 @@
     <meta property="og:title" content="CMU QPA Calculator" />
     <meta
       property="og:description"
-      content="Calculate your QPA (Quality Point Average) for CMU courses."
+      content="Plan what-if QPA for CMU courses. Import an academic record or enter grades by hand."
     />
     <meta property="og:url" content="https://cmu-qpa.pages.dev" />
     <meta property="og:site_name" content="CMU QPA Calculator" />
@@ -34,7 +34,7 @@
     <meta name="twitter:title" content="CMU QPA Calculator" />
     <meta
       name="twitter:description"
-      content="Calculate your QPA (Quality Point Average) for CMU courses."
+      content="Plan what-if QPA for CMU courses. Import an academic record or enter grades by hand."
     />
     <meta name="twitter:image" content="https://cmu-qpa.pages.dev/android-chrome-192x192.png" />
 
@@ -51,7 +51,7 @@
         "@context": "https://schema.org",
         "@type": "WebApplication",
         "name": "CMU QPA Calculator",
-        "description": "Calculate your QPA (Quality Point Average) for CMU courses.",
+        "description": "Plan what-if QPA for CMU courses. Import an academic record or enter grades by hand. Nothing is uploaded.",
         "url": "https://cmu-qpa.pages.dev",
         "author": { "@type": "Person", "name": "Miguel Salvacion" },
         "publisher": { "@type": "Person", "name": "Miguel Salvacion" },
@@ -77,9 +77,9 @@
         <div class="qpa-container">
           <div class="qpa-intro">
             <p class="qpa-intro-text">
-              Add your courses and grades to calculate your QPA. Everything runs
-              in your browser. Nothing is uploaded, and your data is saved only
-              on this device.
+              Import your academic record or add a semester, then change a
+              grade to see how QPA moves. Everything stays in this browser.
+              Nothing is uploaded.
             </p>
             <p class="qpa-disclaimer">
               An independent tool, not affiliated with or endorsed by Carnegie
@@ -108,24 +108,52 @@
               <span class="icon-slot" data-icon="plus" aria-hidden="true"></span>
               Add Semester
             </button>
+            <div class="qpa-history">
+              <button
+                type="button"
+                id="undo-btn"
+                class="btn btn-outline btn-sm history-button"
+                disabled
+                title="Undo (Ctrl or Cmd+Z)"
+                aria-keyshortcuts="Control+Z Meta+Z"
+              >
+                <span class="icon-slot" data-icon="undo" aria-hidden="true"></span>
+                Undo
+              </button>
+              <button
+                type="button"
+                id="redo-btn"
+                class="btn btn-outline btn-sm history-button"
+                disabled
+                title="Redo (Ctrl or Cmd+Shift+Z)"
+                aria-keyshortcuts="Control+Y Meta+Shift+Z"
+              >
+                <span class="icon-slot" data-icon="redo" aria-hidden="true"></span>
+                Redo
+              </button>
+            </div>
             <button
               type="button"
               id="clear-all-btn"
               class="btn btn-ghost clear-all-button"
+              disabled
             >
               <span class="icon-slot" data-icon="trash" aria-hidden="true"></span>
               Clear All
             </button>
           </div>
 
-          <div class="semester-scroll-area">
+          <div class="semester-scroll-area" id="semester-scroll">
             <div class="semester-list" id="semester-list"></div>
           </div>
 
           <div class="qpa-result" aria-live="polite">
-            <h2 class="qpa-label">Cumulative QPA</h2>
-            <p class="qpa-value tabular-nums" id="cumulative-qpa">—</p>
-            <p class="qpa-subline" id="cumulative-units"></p>
+            <div class="qpa-result-main">
+              <h2 class="qpa-label">Cumulative QPA</h2>
+              <p class="qpa-value tabular-nums" id="cumulative-qpa">—</p>
+              <p class="qpa-delta tabular-nums" id="qpa-delta" hidden></p>
+            </div>
+            <p class="qpa-subline" id="cumulative-units">Add a letter grade to see QPA</p>
           </div>
         </div>
       </div>
@@ -178,12 +206,12 @@
       <div class="dialog-content">
         <h2 class="dialog-title">Delete everything?</h2>
         <p class="dialog-description">
-          This removes every semester and course. You can undo it with Ctrl/Cmd+Z or
-          the Undo button afterward.
+          This removes every semester and course. Undo with the Undo button
+          or Ctrl/Cmd+Z.
         </p>
         <div class="dialog-footer">
           <button type="button" class="btn btn-outline" id="clear-cancel">Cancel</button>
-          <button type="button" class="btn btn-default" id="clear-confirm">
+          <button type="button" class="btn btn-destructive" id="clear-confirm">
             Delete Everything
           </button>
         </div>
@@ -195,7 +223,7 @@
         <h2 class="dialog-title">Replace your current courses?</h2>
         <p class="dialog-description">
           Importing your academic record replaces every semester and course you
-          have now. You can undo it with Ctrl/Cmd+Z or the Undo button afterward.
+          have now. Undo with the Undo button or Ctrl/Cmd+Z.
         </p>
         <div class="dialog-footer">
           <button type="button" class="btn btn-outline" id="import-cancel">Cancel</button>
@@ -206,7 +234,7 @@
       </div>
     </dialog>
 
-    <div class="toast-region" id="toast-region" aria-live="assertive" aria-atomic="true"></div>
+    <div class="toast-region" id="toast-region"></div>
 
     <script type="module" src="js/app.js"></script>
   </body>

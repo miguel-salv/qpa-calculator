@@ -1,4 +1,4 @@
-import { GRADE_OPTIONS, computeTotals, gradePoints, MAX_UNITS } from './grades.js';
+import { GRADE_OPTIONS, computeTotals, gradePoints, isNonFactoredGrade, MAX_UNITS } from './grades.js';
 
 const STORAGE_KEY = 'semesters';
 
@@ -19,6 +19,10 @@ const ICONS = {
     '<svg class="chevron" aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>',
   grip:
     '<svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>',
+  undo:
+    '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 12a9 9 0 0 0-15.5-6.36L3 9"/></svg>',
+  redo:
+    '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 12a9 9 0 0 1 15.5-6.36L21 9"/></svg>',
 };
 
 function escapeHtml(str) {
@@ -36,6 +40,8 @@ let undoStack = [];
 let redoStack = [];
 let editSessionOpen = false;
 let focusCourseId = null;
+let lastAnnouncedQpa = undefined;
+let deltaTimer = null;
 
 function snapshot() {
   return semesters.map((s) => ({
@@ -87,6 +93,15 @@ function newSemester(index) {
 }
 
 
+function isDefaultEmptySandbox(list) {
+  return (
+    list.length === 0 ||
+    (list.length === 1 &&
+      list[0].courses.length === 0 &&
+      (list[0].name === 'Semester 1' || !list[0].name))
+  );
+}
+
 function load() {
   try {
     const stored = localStorage.getItem(STORAGE_KEY);
@@ -98,13 +113,14 @@ function load() {
           ...s,
           courses: Array.isArray(s.courses) ? s.courses : [],
         }));
+        if (isDefaultEmptySandbox(semesters)) semesters = [];
         return;
       }
     }
   } catch (error) {
     console.error('Failed to read saved semesters, resetting:', error);
   }
-  semesters = [newSemester(1)];
+  semesters = [];
 }
 
 function save() {
@@ -129,7 +145,28 @@ const listEl = document.getElementById('semester-list');
 const scrollArea = document.querySelector('.semester-scroll-area');
 
 function render() {
-  listEl.innerHTML = semesters.map(renderSemester).join('');
+  if (semesters.length === 0) {
+    listEl.innerHTML = `<div class="sandbox-empty">
+      <h2 class="sandbox-empty-title">Plan a what-if QPA</h2>
+      <p class="sandbox-empty-text">
+        Import the academic-record PDF from SIO (Student Information Online),
+        or start a semester and type courses by hand. Change a grade to see
+        QPA move.
+      </p>
+      <div class="sandbox-empty-actions">
+        <button type="button" class="btn btn-default" data-action="empty-import">
+          <span class="icon-slot">${ICONS.upload}</span>
+          Import from Academic Record
+        </button>
+        <button type="button" class="btn btn-outline" data-action="start-semester">
+          <span class="icon-slot">${ICONS.plus}</span>
+          Start with a semester
+        </button>
+      </div>
+    </div>`;
+  } else {
+    listEl.innerHTML = semesters.map(renderSemester).join('');
+  }
   document.querySelectorAll('.icon-slot[data-icon]').forEach((el) => {
     if (!el.dataset.filled) {
       el.innerHTML = ICONS[el.dataset.icon] || '';
@@ -137,6 +174,7 @@ function render() {
     }
   });
   updateComputedUI();
+  syncChrome();
   const editing = semesters.find((s) => s.isEditing);
   if (editing) {
     const input = listEl.querySelector(
@@ -177,6 +215,33 @@ function renderSemester(semester, index) {
   const collapsed = !!semester.collapsed;
   const bodyId = `semester-body-${sid}`;
 
+  const courseBlock =
+    semester.courses.length === 0
+      ? `<p class="semester-empty-hint">Add a course, then change its grade to see this semester’s QPA.</p>
+        <button type="button" class="btn btn-secondary btn-sm add-course-button"
+          data-action="add-course" data-semester-id="${sid}">
+          <span class="icon-slot">${ICONS.plus}</span>
+          Add Course
+        </button>`
+      : `<table class="course-table">
+          <caption class="sr-only">Courses for ${escapeHtml(semester.name)}</caption>
+          <thead>
+            <tr>
+              <th scope="col" class="col-grip"><span class="sr-only">Reorder</span></th>
+              <th scope="col" class="col-course">Course</th>
+              <th scope="col" class="col-units">Units</th>
+              <th scope="col" class="col-grade">Grade</th>
+              <th scope="col" class="col-actions"><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+        <button type="button" class="btn btn-secondary btn-sm add-course-button"
+          data-action="add-course" data-semester-id="${sid}">
+          <span class="icon-slot">${ICONS.plus}</span>
+          Add Course
+        </button>`;
+
   return `
     <div class="card semester-card${collapsed ? ' is-collapsed' : ''}" data-semester-id="${sid}">
       <div class="semester-header">
@@ -205,24 +270,7 @@ function renderSemester(semester, index) {
         </button>
       </div>
       <div class="card-content" id="${bodyId}"${collapsed ? ' hidden' : ''}>
-        <table class="course-table">
-          <caption class="sr-only">Courses for ${escapeHtml(semester.name)}</caption>
-          <thead>
-            <tr>
-              <th scope="col" class="col-grip"><span class="sr-only">Reorder</span></th>
-              <th scope="col" class="col-course">Course</th>
-              <th scope="col" class="col-units">Units</th>
-              <th scope="col" class="col-grade">Grade</th>
-              <th scope="col" class="col-actions"><span class="sr-only">Actions</span></th>
-            </tr>
-          </thead>
-          <tbody>${rows}</tbody>
-        </table>
-        <button type="button" class="btn btn-secondary btn-sm add-course-button"
-          data-action="add-course" data-semester-id="${sid}">
-          <span class="icon-slot">${ICONS.plus}</span>
-          Add Course
-        </button>
+        ${courseBlock}
       </div>
     </div>`;
 }
@@ -256,8 +304,10 @@ function renderCourseRow(semesterId, course) {
         }>${nonFactored}</ul>
       </li>`;
 
+  const nonFactoredGrade = isNonFactoredGrade(course.grade);
+
   return `
-    <tr class="course-row" data-course-id="${cid}" data-semester-id="${sid}">
+    <tr class="course-row${nonFactoredGrade ? ' is-non-factored' : ''}" data-course-id="${cid}" data-semester-id="${sid}">
       <td class="col-grip" data-label="">
         <button type="button" class="drag-handle course-drag-handle"
           data-action="drag-course" data-semester-id="${sid}" data-course-id="${cid}"
@@ -289,6 +339,7 @@ function renderCourseRow(semesterId, course) {
           </button>
           <ul class="grade-listbox" role="listbox" hidden>${options}</ul>
         </div>
+        <span class="grade-nonfactor-hint"${nonFactoredGrade ? '' : ' hidden'}>Doesn’t factor</span>
       </td>
       <td class="col-actions">
         <button type="button" class="btn btn-ghost btn-sm course-delete-button"
@@ -311,14 +362,61 @@ function updateComputedUI() {
   }
 
   const cumulative = computeTotals(semesters.flatMap((s) => s.courses));
-  document.getElementById('cumulative-qpa').textContent = formatQpa(cumulative.qpa);
+  const qpaEl = document.getElementById('cumulative-qpa');
+  const deltaEl = document.getElementById('qpa-delta');
+  const next = cumulative.qpa;
+  qpaEl.textContent = formatQpa(next);
+
+  if (
+    deltaEl &&
+    lastAnnouncedQpa !== undefined &&
+    lastAnnouncedQpa !== null &&
+    next !== null &&
+    lastAnnouncedQpa !== next
+  ) {
+    const diff = Math.round((next - lastAnnouncedQpa) * 100) / 100;
+    const sign = diff > 0 ? '+' : '';
+    deltaEl.hidden = false;
+    deltaEl.textContent = `${sign}${diff.toFixed(2)} from ${formatQpa(lastAnnouncedQpa)}`;
+    deltaEl.classList.toggle('is-up', diff > 0);
+    deltaEl.classList.toggle('is-down', diff < 0);
+    clearTimeout(deltaTimer);
+    deltaTimer = setTimeout(() => {
+      deltaEl.hidden = true;
+    }, 4000);
+  } else if (deltaEl && next === null) {
+    deltaEl.hidden = true;
+  }
+  lastAnnouncedQpa = next;
+
   const unitsEl = document.getElementById('cumulative-units');
   if (unitsEl) {
-    unitsEl.textContent =
-      cumulative.factorableUnits > 0
-        ? `${formatUnits(cumulative.factorableUnits)} units counted`
-        : '';
+    if (cumulative.listedUnits > 0 && cumulative.factorableUnits > 0) {
+      unitsEl.textContent =
+        cumulative.factorableUnits === cumulative.listedUnits
+          ? `${formatUnits(cumulative.factorableUnits)} units factor`
+          : `${formatUnits(cumulative.factorableUnits)} of ${formatUnits(
+              cumulative.listedUnits
+            )} units factor`;
+    } else if (cumulative.listedUnits > 0) {
+      unitsEl.textContent = `${formatUnits(cumulative.listedUnits)} units listed, none factor yet`;
+    } else {
+      unitsEl.textContent = 'Add a letter grade to see QPA';
+    }
   }
+}
+
+function syncChrome() {
+  const undoBtn = document.getElementById('undo-btn');
+  const redoBtn = document.getElementById('redo-btn');
+  const addBtn = document.getElementById('add-semester-btn');
+  const clearBtn = document.getElementById('clear-all-btn');
+  if (undoBtn) undoBtn.disabled = undoStack.length === 0;
+  if (redoBtn) redoBtn.disabled = redoStack.length === 0;
+  if (addBtn) addBtn.hidden = semesters.length === 0;
+  const importBtnEl = document.getElementById('import-btn');
+  if (importBtnEl) importBtnEl.hidden = semesters.length === 0;
+  if (clearBtn) clearBtn.disabled = semesters.length === 0;
 }
 
 function cssId(id) {
@@ -346,7 +444,6 @@ function removeSemester(id) {
 
   mutate(() => {
     semesters.splice(index, 1);
-    if (semesters.length === 0) semesters.push(newSemester(1));
   });
 
   toast({
@@ -403,6 +500,12 @@ listEl.addEventListener('click', (e) => {
   switch (action) {
     case 'add-course':
       addCourse(sid);
+      break;
+    case 'start-semester':
+      addSemester();
+      break;
+    case 'empty-import':
+      fileInput.click();
       break;
     case 'delete-course':
       removeCourse(sid, cid);
@@ -589,6 +692,13 @@ function selectGrade(wrapper, value) {
   const trigger = wrapper.querySelector('.course-grade-select');
   trigger.querySelector('.grade-value').textContent = gradeLabel(value);
   trigger.classList.toggle('no-grade-text', value === 'NO_GRADE');
+  const row = wrapper.closest('.course-row');
+  if (row) {
+    const non = isNonFactoredGrade(value);
+    row.classList.toggle('is-non-factored', non);
+    const hint = row.querySelector('.grade-nonfactor-hint');
+    if (hint) hint.hidden = !non;
+  }
   wrapper.querySelectorAll('.grade-option').forEach((o) => {
     o.setAttribute('aria-selected', o.dataset.value === value);
   });
@@ -1047,10 +1157,15 @@ function toast({ title, description, variant, action }) {
 
 document.getElementById('add-semester-btn').addEventListener('click', addSemester);
 
+const undoBtn = document.getElementById('undo-btn');
+const redoBtn = document.getElementById('redo-btn');
+if (undoBtn) undoBtn.addEventListener('click', undo);
+if (redoBtn) redoBtn.addEventListener('click', redo);
+
 const clearAllBtn = document.getElementById('clear-all-btn');
 if (clearAllBtn) {
   clearAllBtn.addEventListener('click', async () => {
-    if (!hasExistingCourses() && semesters.length <= 1) return;
+    if (semesters.length === 0) return;
     const proceed = await confirmViaDialog(
       'clear-dialog',
       'clear-cancel',
@@ -1059,7 +1174,7 @@ if (clearAllBtn) {
     );
     if (!proceed) return;
     mutate(() => {
-      semesters = [newSemester(1)];
+      semesters = [];
     });
     toast({
       title: 'All cleared',
@@ -1078,13 +1193,19 @@ function hasExistingCourses() {
 }
 
 function setImporting(isImporting, progressText) {
-  importBtn.disabled = isImporting;
-  const label = importBtn.childNodes[importBtn.childNodes.length - 1];
-  if (label && label.nodeType === Node.TEXT_NODE) {
-    if (!isImporting) {
-      label.textContent = ' Import from Academic Record';
-    } else {
-      label.textContent = progressText ? ` ${progressText}` : ' Importing…';
+  const buttons = [importBtn, listEl.querySelector('[data-action="empty-import"]')].filter(
+    Boolean
+  );
+  const labelText = !isImporting
+    ? ' Import from Academic Record'
+    : progressText
+      ? ` ${progressText}`
+      : ' Importing…';
+  for (const btn of buttons) {
+    btn.disabled = isImporting;
+    const label = btn.childNodes[btn.childNodes.length - 1];
+    if (label && label.nodeType === Node.TEXT_NODE) {
+      label.textContent = labelText;
     }
   }
 }
@@ -1166,8 +1287,12 @@ fileInput.addEventListener('change', async (event) => {
     console.error('Error parsing PDF:', error);
     toast({
       title: 'Import failed',
-      description:
-        error instanceof Error ? error.message : 'Couldn’t read that PDF.',
+      description: (() => {
+        const message =
+          error instanceof Error ? error.message : 'Couldn’t read that PDF.';
+        if (/SIO/i.test(message)) return message;
+        return `${message} Use a CMU academic record PDF from SIO (Student Information Online).`;
+      })(),
       variant: 'destructive',
     });
   } finally {

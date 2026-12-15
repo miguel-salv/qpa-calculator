@@ -1,0 +1,20 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "geist",
+        "createdAt": "2026-08-21T03:07:15.909Z",
+        "reason": "user confirmed: keep incumbent type; quieter pass recesses the red footer only"
+      },
+      {
+        "rule": "overused-font",
+        "value": "geist mono",
+        "createdAt": "2026-08-21T03:07:15.972Z",
+        "reason": "user confirmed: keep incumbent type; quieter pass recesses the red footer only"
+      }
+    ]
+  }
+}

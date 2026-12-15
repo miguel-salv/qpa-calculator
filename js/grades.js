@@ -33,23 +33,32 @@ export function normalizeGrade(raw) {
   return upper in POINTS_BY_GRADE && upper !== "NO_GRADE" ? upper : "NO_GRADE";
 }
 
+export function isNonFactoredGrade(grade) {
+  return gradePoints(grade) === null && grade !== "NO_GRADE";
+}
+
 export function computeTotals(courses) {
   let qualityPoints = 0;
   let factorableUnits = 0;
+  let listedUnits = 0;
 
   for (const course of courses) {
     const points = gradePoints(course.grade);
     const units =
       typeof course.units === "string" ? parseFloat(course.units) : course.units;
-    if (points !== null && units !== undefined && !isNaN(units)) {
-      qualityPoints += units * points;
-      factorableUnits += units;
+    if (units !== undefined && !isNaN(units)) {
+      listedUnits += units;
+      if (points !== null) {
+        qualityPoints += units * points;
+        factorableUnits += units;
+      }
     }
   }
 
   return {
     qualityPoints,
     factorableUnits,
+    listedUnits,
     qpa:
       factorableUnits === 0
         ? null
