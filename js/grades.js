@@ -6,7 +6,7 @@ export const GRADE_OPTIONS = [
   { value: "B", label: "B", hint: null, points: 3.0 },
   { value: "C", label: "C", hint: null, points: 2.0 },
   { value: "D", label: "D", hint: null, points: 1.0 },
-  { value: "R", label: "R", hint: null, points: 0.0 },
+  { value: "R", label: "R", hint: "Failure", points: 0.0 },
   { value: "P", label: "P", hint: "Pass", points: null },
   { value: "S", label: "S", hint: "Satisfactory", points: null },
   { value: "N", label: "N", hint: "Not Passing", points: null },
@@ -67,3 +67,5 @@ export function computeTotals(courses) {
 }
 
 export const MAX_UNITS = 999;
+// Above this, a single course is unusual enough to double-check.
+export const HIGH_UNITS = 48;

@@ -77,28 +77,54 @@
         <div class="qpa-container">
           <div class="qpa-intro">
             <p class="qpa-intro-text">
-              Import your academic record or add a semester, then change a
-              grade to see how QPA moves. Everything stays in this browser.
-              Nothing is uploaded.
+              See how a grade change moves your QPA. Everything stays in this
+              browser.
             </p>
             <p class="qpa-disclaimer">
               An independent tool, not affiliated with or endorsed by Carnegie
               Mellon University.
+              <button
+                type="button"
+                class="help-link"
+                id="help-toggle"
+                aria-expanded="false"
+                aria-controls="help-panel"
+                aria-keyshortcuts="Shift+Slash"
+              >How it works</button>
             </p>
           </div>
+
+          <section class="card help-panel" id="help-panel" aria-labelledby="help-title" hidden>
+            <div class="help-head">
+              <h2 class="help-title" id="help-title">How it works</h2>
+              <button type="button" class="btn btn-ghost btn-sm help-close" id="help-close">Close</button>
+            </div>
+            <div class="help-columns">
+              <section aria-labelledby="help-import">
+                <h3 id="help-import">Import</h3>
+                <p>Download the <strong>Unofficial Academic Record</strong> PDF from SIO’s Grades and QPA page, then import it here.</p>
+              </section>
+              <section aria-labelledby="help-rules">
+                <h3 id="help-rules">QPA</h3>
+                <p>Units × grade points, divided by factored units.</p>
+                <p>Counts: A&nbsp;4, B&nbsp;3, C&nbsp;2, D&nbsp;1, R&nbsp;0</p>
+                <p>Doesn’t count: P, S, N, I, W, AD, O</p>
+              </section>
+            </div>
+          </section>
 
           <div class="qpa-actions">
             <input
               type="file"
-              accept=".pdf"
+              accept=".pdf,application/pdf"
               id="file-input"
               class="file-input-hidden"
               tabindex="-1"
-              aria-label="Import CMU academic record PDF"
+              aria-hidden="true"
             />
             <button type="button" id="import-btn" class="btn btn-default import-button">
               <span class="icon-slot" data-icon="upload" aria-hidden="true"></span>
-              Import from Academic Record
+              <span class="btn-label">Import Academic Record</span>
             </button>
             <button
               type="button"
@@ -108,30 +134,6 @@
               <span class="icon-slot" data-icon="plus" aria-hidden="true"></span>
               Add Semester
             </button>
-            <div class="qpa-history">
-              <button
-                type="button"
-                id="undo-btn"
-                class="btn btn-outline btn-sm history-button"
-                disabled
-                title="Undo (Ctrl or Cmd+Z)"
-                aria-keyshortcuts="Control+Z Meta+Z"
-              >
-                <span class="icon-slot" data-icon="undo" aria-hidden="true"></span>
-                Undo
-              </button>
-              <button
-                type="button"
-                id="redo-btn"
-                class="btn btn-outline btn-sm history-button"
-                disabled
-                title="Redo (Ctrl or Cmd+Shift+Z)"
-                aria-keyshortcuts="Control+Y Meta+Shift+Z"
-              >
-                <span class="icon-slot" data-icon="redo" aria-hidden="true"></span>
-                Redo
-              </button>
-            </div>
             <button
               type="button"
               id="clear-all-btn"
@@ -143,17 +145,45 @@
             </button>
           </div>
 
-          <div class="semester-scroll-area" id="semester-scroll">
-            <div class="semester-list" id="semester-list"></div>
-          </div>
-
-          <div class="qpa-result" aria-live="polite">
-            <div class="qpa-result-main">
-              <h2 class="qpa-label">Cumulative QPA</h2>
-              <p class="qpa-value tabular-nums" id="cumulative-qpa">—</p>
-              <p class="qpa-delta tabular-nums" id="qpa-delta" hidden></p>
+          <div class="calc-panel">
+            <div class="panel-head" id="qpa-band">
+              <section class="qpa-result" aria-labelledby="qpa-label">
+                <h2 class="qpa-label" id="qpa-label">Cumulative QPA</h2>
+                <div class="qpa-result-main">
+                  <p class="qpa-value tabular-nums" id="cumulative-qpa"></p>
+                  <p class="qpa-delta tabular-nums" id="qpa-change" hidden>
+                    <span id="qpa-diff"></span>
+                  </p>
+                </div>
+                <p class="qpa-subline" id="cumulative-units"></p>
+                <p class="sr-only" id="qpa-announcer" aria-live="polite" aria-atomic="true"></p>
+              </section>
+              <div class="qpa-history">
+              <button
+                type="button"
+                id="undo-btn"
+                class="btn btn-ghost btn-sm history-button"
+                disabled
+                aria-keyshortcuts="Control+Z Meta+Z"
+              >
+                <span class="icon-slot" data-icon="undo" aria-hidden="true"></span>
+                <span class="history-label">Undo</span>
+              </button>
+              <button
+                type="button"
+                id="redo-btn"
+                class="btn btn-ghost btn-sm history-button"
+                disabled
+                aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y"
+              >
+                <span class="icon-slot" data-icon="redo" aria-hidden="true"></span>
+                <span class="history-label">Redo</span>
+              </button>
             </div>
-            <p class="qpa-subline" id="cumulative-units">Add a letter grade to see QPA</p>
+            </div>
+            <div class="semester-scroll-area" id="semester-scroll">
+              <div class="semester-list" id="semester-list" tabindex="-1"></div>
+            </div>
           </div>
         </div>
       </div>
@@ -202,34 +232,41 @@
       </footer>
     </main>
 
-    <dialog id="clear-dialog" class="confirm-dialog">
+    <dialog id="clear-dialog" class="confirm-dialog" aria-labelledby="clear-title" aria-describedby="clear-desc">
       <div class="dialog-content">
-        <h2 class="dialog-title">Delete everything?</h2>
-        <p class="dialog-description">
-          This removes every semester and course. Undo with the Undo button
-          or Ctrl/Cmd+Z.
+        <h2 class="dialog-title" id="clear-title">Delete everything?</h2>
+        <p class="dialog-description" id="clear-desc">
+          This removes every semester and course. You can bring them back
+          with Undo.
         </p>
         <div class="dialog-footer">
-          <button type="button" class="btn btn-outline" id="clear-cancel">Cancel</button>
-          <button type="button" class="btn btn-destructive" id="clear-confirm">
-            Delete Everything
-          </button>
+          <button type="button" class="btn btn-outline" id="clear-cancel" autofocus>Cancel</button>
+          <button type="button" class="btn btn-destructive" id="clear-confirm">Delete Everything</button>
         </div>
       </div>
     </dialog>
 
-    <dialog id="import-dialog" class="confirm-dialog">
+    <dialog id="semester-dialog" class="confirm-dialog" aria-labelledby="semester-dialog-title" aria-describedby="semester-dialog-desc">
       <div class="dialog-content">
-        <h2 class="dialog-title">Replace your current courses?</h2>
-        <p class="dialog-description">
+        <h2 class="dialog-title" id="semester-dialog-title">Delete this semester?</h2>
+        <p class="dialog-description" id="semester-dialog-desc"></p>
+        <div class="dialog-footer">
+          <button type="button" class="btn btn-outline" id="semester-cancel" autofocus>Cancel</button>
+          <button type="button" class="btn btn-destructive" id="semester-confirm">Delete Semester</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="import-dialog" class="confirm-dialog" aria-labelledby="import-title" aria-describedby="import-desc">
+      <div class="dialog-content">
+        <h2 class="dialog-title" id="import-title">Replace your current courses?</h2>
+        <p class="dialog-description" id="import-desc">
           Importing your academic record replaces every semester and course you
-          have now. Undo with the Undo button or Ctrl/Cmd+Z.
+          have now. You can bring them back with Undo.
         </p>
         <div class="dialog-footer">
           <button type="button" class="btn btn-outline" id="import-cancel">Cancel</button>
-          <button type="button" class="btn btn-default" id="import-confirm">
-            Replace &amp; Import
-          </button>
+          <button type="button" class="btn btn-default" id="import-confirm" autofocus>Replace &amp; Import</button>
         </div>
       </div>
     </dialog>

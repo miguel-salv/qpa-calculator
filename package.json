@@ -1,0 +1,9 @@
+{
+  "name": "qpa-calculator",
+  "private": true,
+  "type": "module",
+  "description": "Static site, no build step. This file only exists so `npm test` runs Node's built-in test runner.",
+  "scripts": {
+    "test": "node --test"
+  }
+}

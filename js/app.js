@@ -1,4 +1,11 @@
-import { GRADE_OPTIONS, computeTotals, gradePoints, isNonFactoredGrade, MAX_UNITS } from './grades.js';
+import {
+  GRADE_OPTIONS,
+  computeTotals,
+  isNonFactoredGrade,
+  MAX_UNITS,
+  HIGH_UNITS,
+} from './grades.js';
+import { nextTermName } from './transcript.js';
 
 const STORAGE_KEY = 'semesters';
 
@@ -20,9 +27,15 @@ const ICONS = {
   grip:
     '<svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>',
   undo:
-    '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 12a9 9 0 0 0-15.5-6.36L3 9"/></svg>',
+    '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>',
   redo:
-    '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 12a9 9 0 0 1 15.5-6.36L21 9"/></svg>',
+    '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>',
+  help:
+    '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 4.9.7c0 1.7-2.4 2.3-2.4 3.8"/><line x1="12" y1="17" x2="12" y2="17.01"/></svg>',
+  x:
+    '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>',
+  file:
+    '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><polyline points="14 3 14 8 19 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
 };
 
 function escapeHtml(str) {
@@ -40,8 +53,10 @@ let undoStack = [];
 let redoStack = [];
 let editSessionOpen = false;
 let focusCourseId = null;
-let lastAnnouncedQpa = undefined;
-let deltaTimer = null;
+let lastQpa = undefined;
+// The most recent edit that moved cumulative QPA: { from, to }. It stays on
+// screen until the next change, so the before/after can be read at leisure.
+let qpaChange = null;
 
 function snapshot() {
   return semesters.map((s) => ({
@@ -56,6 +71,14 @@ function pushHistory() {
   undoStack.push(snapshot());
   if (undoStack.length > HISTORY_LIMIT) undoStack.shift();
   redoStack = [];
+  syncChrome();
+}
+
+// Set by every edit, so an edit that leaves QPA unchanged clears a stale delta.
+let pendingEdit = false;
+
+function markChanged() {
+  pendingEdit = true;
 }
 
 function restore(state) {
@@ -78,12 +101,14 @@ function mutate(fn) {
 
 function undo() {
   if (undoStack.length === 0) return;
+  markChanged();
   redoStack.push(snapshot());
   restore(undoStack.pop());
 }
 
 function redo() {
   if (redoStack.length === 0) return;
+  markChanged();
   undoStack.push(snapshot());
   restore(redoStack.pop());
 }
@@ -131,7 +156,7 @@ function save() {
   }
 }
 
-const formatQpa = (qpa) => (qpa === null ? '—' : qpa.toFixed(2));
+const formatQpa = (qpa) => (qpa === null ? '–' : qpa.toFixed(2));
 
 const formatUnits = (units) =>
   Number.isInteger(units) ? String(units) : String(parseFloat(units.toFixed(1)));
@@ -142,27 +167,26 @@ function gradeLabel(value) {
 }
 
 const listEl = document.getElementById('semester-list');
+const bandEl = document.getElementById('qpa-band');
 const scrollArea = document.querySelector('.semester-scroll-area');
+
 
 function render() {
   if (semesters.length === 0) {
     listEl.innerHTML = `<div class="sandbox-empty">
-      <h2 class="sandbox-empty-title">Plan a what-if QPA</h2>
-      <p class="sandbox-empty-text">
-        Import the academic-record PDF from SIO (Student Information Online),
-        or start a semester and type courses by hand. Change a grade to see
-        QPA move.
-      </p>
       <div class="sandbox-empty-actions">
         <button type="button" class="btn btn-default" data-action="empty-import">
           <span class="icon-slot">${ICONS.upload}</span>
-          Import from Academic Record
+          <span class="btn-label">Import Academic Record</span>
         </button>
         <button type="button" class="btn btn-outline" data-action="start-semester">
           <span class="icon-slot">${ICONS.plus}</span>
-          Start with a semester
+          Start a Semester
         </button>
       </div>
+      <p class="sandbox-empty-howto">
+        Use the <strong>Unofficial Academic Record</strong> PDF from SIO.
+      </p>
     </div>`;
   } else {
     listEl.innerHTML = semesters.map(renderSemester).join('');
@@ -243,7 +267,7 @@ function renderSemester(semester, index) {
         </button>`;
 
   return `
-    <div class="card semester-card${collapsed ? ' is-collapsed' : ''}" data-semester-id="${sid}">
+    <section class="card semester-card${collapsed ? ' is-collapsed' : ''}" data-semester-id="${sid}" aria-label="${escapeHtml(semester.name)}">
       <div class="semester-header">
         <button type="button" class="drag-handle semester-drag-handle"
           data-action="drag-semester" data-semester-id="${sid}"
@@ -261,6 +285,7 @@ function renderSemester(semester, index) {
           <div class="semester-gpa-container">
             <span class="semester-gpa-label">Semester QPA:</span>
             <span class="semester-gpa-value tabular-nums" data-semester-qpa>—</span>
+            <span class="semester-units" data-semester-units></span>
           </div>
         </div>
         <button type="button" class="btn btn-ghost btn-sm semester-delete-button"
@@ -272,42 +297,48 @@ function renderSemester(semester, index) {
       <div class="card-content" id="${bodyId}"${collapsed ? ' hidden' : ''}>
         ${courseBlock}
       </div>
-    </div>`;
+    </section>`;
 }
 
 function renderCourseRow(semesterId, course) {
   const sid = escapeHtml(semesterId);
   const cid = escapeHtml(course.id);
   const missing = course.grade === 'NO_GRADE';
-  const isNonFactored = (opt) => opt.points === null && opt.value !== 'NO_GRADE';
   const renderOption = (opt) => {
-    const hint = opt.hint
-      ? ` <span class="grade-hint">${escapeHtml(opt.hint)}</span>`
-      : '';
-    return `<li class="grade-option grade-nav-item" role="option" id="grade-opt-${cid}-${escapeHtml(opt.value)}"
-         data-value="${escapeHtml(opt.value)}"
+    const parts = [];
+    if (opt.points !== null) parts.push(`${opt.points.toFixed(1)} pts`);
+    if (opt.hint) parts.push(opt.hint);
+    const hint = parts.length ? ` <span class="grade-hint">${escapeHtml(parts.join(' · '))}</span>` : '';
+    const label = opt.value === 'NO_GRADE' ? 'No grade yet' : opt.label;
+    return `<li class="grade-option grade-nav-item${opt.value === 'NO_GRADE' ? ' grade-option-none' : ''}" role="option"
+         id="grade-opt-${cid}-${escapeHtml(opt.value)}" data-value="${escapeHtml(opt.value)}"
          aria-selected="${opt.value === course.grade}"><span class="grade-code">${escapeHtml(
-      opt.label
+      label
     )}</span>${hint}</li>`;
   };
-  const factored = GRADE_OPTIONS.filter((opt) => !isNonFactored(opt)).map(renderOption).join('');
-  const nonFactored = GRADE_OPTIONS.filter(isNonFactored).map(renderOption).join('');
-  const expanded = isNonFactored({ points: gradePoints(course.grade), value: course.grade });
-  const options = `${factored}<li class="grade-group" role="presentation">
-        <div class="grade-group-toggle grade-nav-item" role="button" tabindex="-1"
-          data-action="grade-group-toggle" aria-expanded="${expanded}">
-          <span class="grade-toggle-label">No QPA impact</span>
-          ${ICONS.chevron}
-        </div>
-        <ul class="grade-subgroup" role="group" aria-label="Grades with no QPA impact"${
-          expanded ? '' : ' hidden'
-        }>${nonFactored}</ul>
+  const none = GRADE_OPTIONS.filter((o) => o.value === 'NO_GRADE').map(renderOption).join('');
+  const factored = GRADE_OPTIONS.filter((o) => o.points !== null).map(renderOption).join('');
+  const nonFactored = GRADE_OPTIONS.filter((o) => isNonFactoredGrade(o.value))
+    .map(renderOption)
+    .join('');
+  const options = `${none}
+      <li role="presentation" class="grade-col">
+        <ul role="group" class="grade-group" aria-labelledby="grade-gf-${cid}">
+          <li role="presentation" class="grade-group-label" id="grade-gf-${cid}">Factored</li>
+          ${factored}
+        </ul>
+      </li>
+      <li role="presentation" class="grade-col">
+        <ul role="group" class="grade-group" aria-labelledby="grade-gn-${cid}">
+          <li role="presentation" class="grade-group-label" id="grade-gn-${cid}">Not factored</li>
+          ${nonFactored}
+        </ul>
       </li>`;
 
-  const nonFactoredGrade = isNonFactoredGrade(course.grade);
+  const factor = factorStatus(course.grade);
 
   return `
-    <tr class="course-row${nonFactoredGrade ? ' is-non-factored' : ''}" data-course-id="${cid}" data-semester-id="${sid}">
+    <tr class="course-row is-${factor.key}" data-course-id="${cid}" data-semester-id="${sid}">
       <td class="col-grip" data-label="">
         <button type="button" class="drag-handle course-drag-handle"
           data-action="drag-course" data-semester-id="${sid}" data-course-id="${cid}"
@@ -323,23 +354,25 @@ function renderCourseRow(semesterId, course) {
           data-action="course-name" data-semester-id="${sid}" data-course-id="${cid}" />
       </td>
       <td class="col-units" data-label="Units">
-        <input type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off"
-          class="input course-units-input tabular-nums" placeholder="e.g. 9"
+        <input type="text" inputmode="decimal" autocomplete="off"
+          class="input course-units-input tabular-nums" placeholder="9"
           value="${course.units === '' ? '' : escapeHtml(String(course.units))}"
-          aria-label="Units"
-          data-action="course-units" data-semester-id="${sid}" data-course-id="${cid}" />
+          aria-label="Units for ${escapeHtml(course.name || 'this course')}"
+          data-action="course-units" data-semester-id="${sid}" data-course-id="${cid}"
+          aria-describedby="units-note-${cid}" />
+        <span class="units-note" id="units-note-${cid}" aria-live="polite">${unitsNote(course.units)}</span>
       </td>
       <td class="col-grade" data-label="Grade">
         <div class="grade-select" data-semester-id="${sid}" data-course-id="${cid}">
           <button type="button" class="course-grade-select${missing ? ' no-grade-text' : ''}"
-            aria-haspopup="listbox" aria-expanded="false" aria-label="Grade"
+            role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="grade-lb-${cid}"
+            aria-label="Grade for ${escapeHtml(course.name || 'this course')}: ${escapeHtml(gradeLabel(course.grade))}"
             data-action="grade-toggle">
             <span class="grade-value">${escapeHtml(gradeLabel(course.grade))}</span>
             ${ICONS.chevron}
           </button>
-          <ul class="grade-listbox" role="listbox" hidden>${options}</ul>
+          <ul class="grade-listbox" role="listbox" id="grade-lb-${cid}" aria-label="Grade" hidden>${options}</ul>
         </div>
-        <span class="grade-nonfactor-hint"${nonFactoredGrade ? '' : ' hidden'}>Doesn’t factor</span>
       </td>
       <td class="col-actions">
         <button type="button" class="btn btn-ghost btn-sm course-delete-button"
@@ -351,55 +384,93 @@ function renderCourseRow(semesterId, course) {
     </tr>`;
 }
 
+// Rows are classed by whether their grade counts toward QPA; not-factored
+// grades are shown in gray.
+function factorStatus(grade) {
+  if (grade === 'NO_GRADE') return { key: 'ungraded' };
+  if (isNonFactoredGrade(grade)) return { key: 'unfactored' };
+  return { key: 'factored' };
+}
+
+function unitsNote(units, clampedFrom = null) {
+  if (clampedFrom !== null) return `Max is ${MAX_UNITS}`;
+  const n = typeof units === 'number' ? units : parseFloat(units);
+  if (n > HIGH_UNITS) return 'Unusually high: check units';
+  return '';
+}
+
+function unitsSummary(totals) {
+  const f = formatUnits(totals.factorableUnits);
+  const l = formatUnits(totals.listedUnits);
+  if (totals.listedUnits === 0) return '';
+  if (totals.factorableUnits === totals.listedUnits) return `${f} factored units`;
+  return `${f} of ${l} units factored`;
+}
+
+function renderQpa(el, text) {
+  el.textContent = text;
+}
+
 function updateComputedUI() {
   for (const semester of semesters) {
     const card = listEl.querySelector(`.semester-card[data-semester-id="${cssId(semester.id)}"]`);
     if (!card) continue;
     const totals = computeTotals(semester.courses);
-
     const qpaEl = card.querySelector('[data-semester-qpa]');
-    if (qpaEl) qpaEl.textContent = formatQpa(totals.qpa);
+    if (qpaEl) {
+      qpaEl.textContent = formatQpa(totals.qpa);
+    }
+    const unitsEl = card.querySelector('[data-semester-units]');
+    if (unitsEl) unitsEl.textContent = unitsSummary(totals);
   }
 
   const cumulative = computeTotals(semesters.flatMap((s) => s.courses));
-  const qpaEl = document.getElementById('cumulative-qpa');
-  const deltaEl = document.getElementById('qpa-delta');
   const next = cumulative.qpa;
-  qpaEl.textContent = formatQpa(next);
+  const qpaEl = document.getElementById('cumulative-qpa');
+  const changeEl = document.getElementById('qpa-change');
+  const announcer = document.getElementById('qpa-announcer');
 
-  if (
-    deltaEl &&
-    lastAnnouncedQpa !== undefined &&
-    lastAnnouncedQpa !== null &&
-    next !== null &&
-    lastAnnouncedQpa !== next
-  ) {
-    const diff = Math.round((next - lastAnnouncedQpa) * 100) / 100;
-    const sign = diff > 0 ? '+' : '';
-    deltaEl.hidden = false;
-    deltaEl.textContent = `${sign}${diff.toFixed(2)} from ${formatQpa(lastAnnouncedQpa)}`;
-    deltaEl.classList.toggle('is-up', diff > 0);
-    deltaEl.classList.toggle('is-down', diff < 0);
-    clearTimeout(deltaTimer);
-    deltaTimer = setTimeout(() => {
-      deltaEl.hidden = true;
-    }, 4000);
-  } else if (deltaEl && next === null) {
-    deltaEl.hidden = true;
+  const moved = lastQpa !== undefined && lastQpa !== next;
+  if (moved && lastQpa !== null && next !== null) {
+    qpaChange = { from: lastQpa, to: next };
+  } else if (next === null || (pendingEdit && !moved)) {
+    qpaChange = null;
   }
-  lastAnnouncedQpa = next;
+  pendingEdit = false;
+  renderQpa(qpaEl, formatQpa(next));
+
+  if (qpaChange && qpaChange.to === next) {
+    const diff = Math.round((qpaChange.to - qpaChange.from) * 100) / 100;
+    const diffEl = document.getElementById('qpa-diff');
+    diffEl.textContent = `${diff > 0 ? '+' : diff < 0 ? '−' : '±'}${Math.abs(diff).toFixed(2)}`;
+    changeEl.hidden = false;
+    changeEl.classList.toggle('is-up', diff > 0);
+    changeEl.classList.toggle('is-down', diff < 0);
+  } else {
+    changeEl.hidden = true;
+  }
+
+  if (moved && announcer) {
+    if (next === null) {
+      announcer.textContent = 'No QPA yet.';
+    } else if (qpaChange && qpaChange.to === next) {
+      const diff = Math.round((qpaChange.to - qpaChange.from) * 100) / 100;
+      const dir = diff > 0 ? 'up' : diff < 0 ? 'down' : 'unchanged';
+      announcer.textContent = `Cumulative QPA ${formatQpa(next)}, ${dir}${
+        diff ? ` ${Math.abs(diff).toFixed(2)}` : ''
+      } from ${formatQpa(qpaChange.from)}.`;
+    } else {
+      announcer.textContent = `Cumulative QPA ${formatQpa(next)}.`;
+    }
+  }
+  lastQpa = next;
 
   const unitsEl = document.getElementById('cumulative-units');
   if (unitsEl) {
-    if (cumulative.listedUnits > 0 && cumulative.factorableUnits > 0) {
-      unitsEl.textContent =
-        cumulative.factorableUnits === cumulative.listedUnits
-          ? `${formatUnits(cumulative.factorableUnits)} units factor`
-          : `${formatUnits(cumulative.factorableUnits)} of ${formatUnits(
-              cumulative.listedUnits
-            )} units factor`;
+    if (cumulative.factorableUnits > 0) {
+      unitsEl.textContent = unitsSummary(cumulative);
     } else if (cumulative.listedUnits > 0) {
-      unitsEl.textContent = `${formatUnits(cumulative.listedUnits)} units listed, none factor yet`;
+      unitsEl.textContent = 'Add a letter grade to see QPA';
     } else {
       unitsEl.textContent = 'Add a letter grade to see QPA';
     }
@@ -413,10 +484,16 @@ function syncChrome() {
   const clearBtn = document.getElementById('clear-all-btn');
   if (undoBtn) undoBtn.disabled = undoStack.length === 0;
   if (redoBtn) redoBtn.disabled = redoStack.length === 0;
-  if (addBtn) addBtn.hidden = semesters.length === 0;
+  const empty = semesters.length === 0;
+  // On a fresh start there is nothing to measure yet; the start paths lead.
+  if (bandEl) bandEl.hidden = empty && undoStack.length === 0 && redoStack.length === 0;
+  if (addBtn) addBtn.hidden = empty;
   const importBtnEl = document.getElementById('import-btn');
-  if (importBtnEl) importBtnEl.hidden = semesters.length === 0;
-  if (clearBtn) clearBtn.disabled = semesters.length === 0;
+  if (importBtnEl) importBtnEl.hidden = empty;
+  if (clearBtn) {
+    clearBtn.disabled = empty;
+    clearBtn.hidden = empty;
+  }
 }
 
 function cssId(id) {
@@ -433,14 +510,39 @@ function findCourse(semesterId, courseId) {
 
 function addSemester() {
   mutate(() => {
-    semesters.push(newSemester(semesters.length + 1));
+    const s = newSemester(semesters.length + 1);
+    // After an imported or named term, suggest the next one (Fall 2025 -> Spring 2026).
+    const last = semesters[semesters.length - 1];
+    const next = last && nextTermName(last.name);
+    if (next && !semesters.some((x) => x.name.toLowerCase() === next.toLowerCase())) {
+      s.name = next;
+    }
+    semesters.push(s);
   });
 }
 
-function removeSemester(id) {
+async function removeSemester(id) {
   const index = semesters.findIndex((s) => s.id === id);
   if (index === -1) return;
   const removed = semesters[index];
+  if (removed.courses.length > 0) {
+    const n = removed.courses.length;
+    document.getElementById('semester-dialog-title').textContent = `Delete ${removed.name}?`;
+    document.getElementById('semester-dialog-desc').textContent = `Its ${n} ${
+      n === 1 ? 'course' : 'courses'
+    } will be removed and your QPA recalculated. Undo brings it back.`;
+    const proceed = await confirmViaDialog(
+      'semester-dialog',
+      'semester-cancel',
+      'semester-confirm',
+      `Delete ${removed.name} and its ${n} courses?`
+    );
+    if (!proceed) {
+      focusHandle(`.semester-delete-button[data-semester-id="${cssId(id)}"]`);
+      return;
+    }
+  }
+  markChanged();
 
   mutate(() => {
     semesters.splice(index, 1);
@@ -451,6 +553,7 @@ function removeSemester(id) {
     description: removed.name,
     action: { label: 'Undo', onClick: undo },
   });
+  listEl.focus({ preventScroll: true });
 }
 
 function addCourse(semesterId) {
@@ -460,6 +563,7 @@ function addCourse(semesterId) {
   // On mobile, skip auto-focusing the name input so the soft keyboard
   // doesn't spring open the moment a course is added.
   if (!window.matchMedia('(max-width: 639px)').matches) focusCourseId = newId;
+  markChanged();
   mutate(() => {
     s.courses.push({ id: newId, name: '', units: '', grade: 'NO_GRADE' });
   });
@@ -471,9 +575,19 @@ function removeCourse(semesterId, courseId) {
   const index = s.courses.findIndex((c) => c.id === courseId);
   if (index === -1) return;
   const removed = s.courses[index];
+  // Keep keyboard focus nearby: the next row's delete button, else Add course.
+  const neighbor = s.courses[index + 1] || s.courses[index - 1];
+  markChanged();
   mutate(() => {
     s.courses.splice(index, 1);
   });
+  if (neighbor) {
+    // Land on the neighbour's name, not its delete button, so a repeated
+    // Enter or double-click can't delete a second course.
+    focusHandle(`.course-name-input[data-course-id="${cssId(neighbor.id)}"]`);
+  } else {
+    focusHandle(`.add-course-button[data-semester-id="${cssId(semesterId)}"]`);
+  }
 
   toast({
     title: 'Course deleted',
@@ -539,6 +653,7 @@ function beginEditSession() {
   pushHistory();
 }
 
+
 listEl.addEventListener('input', (e) => {
   const el = e.target;
   const action = el.dataset.action;
@@ -553,15 +668,32 @@ listEl.addEventListener('input', (e) => {
     const c = findCourse(el.dataset.semesterId, el.dataset.courseId);
     if (!c) return;
     beginEditSession();
-    const digits = el.value.replace(/[^0-9]/g, '');
-    if (digits === '') {
-      c.units = '';
-      el.value = '';
-    } else {
-      const clamped = Math.min(parseInt(digits, 10), MAX_UNITS);
-      c.units = clamped;
-      el.value = String(clamped);
+    // Units can be fractional (CMU has 4.5- and 1.5-unit courses): keep digits
+    // and one decimal point, with at most one digit after it. A comma counts
+    // as the decimal point. "4." is left as typed so the next digit can follow.
+    let cleaned = el.value.replace(/,/g, '.').replace(/[^0-9.]/g, '');
+    const dot = cleaned.indexOf('.');
+    if (dot !== -1) {
+      cleaned = cleaned.slice(0, dot + 1) + cleaned.slice(dot + 1).replace(/\./g, '').slice(0, 1);
     }
+    let clampedFrom = null;
+    if (cleaned === '' || cleaned === '.') {
+      c.units = '';
+    } else {
+      const typed = parseFloat(cleaned);
+      if (typed > MAX_UNITS) {
+        clampedFrom = typed;
+        c.units = MAX_UNITS;
+        cleaned = String(MAX_UNITS);
+      } else {
+        c.units = typed;
+      }
+    }
+    if (el.value !== cleaned) el.value = cleaned;
+    const note = document.getElementById(`units-note-${c.id}`);
+    if (note) note.textContent = unitsNote(c.units, clampedFrom);
+    el.setAttribute('aria-invalid', String(clampedFrom !== null));
+    markChanged();
     save();
     updateComputedUI();
   } else if (action === 'rename-input') {
@@ -631,18 +763,35 @@ function toggleDropdown(wrapper) {
     const trigger = wrapper.querySelector('.course-grade-select');
     box.hidden = false;
     trigger.setAttribute('aria-expanded', 'true');
-    // Expand the group only when the current grade lives inside it.
-    const group = box.querySelector('.grade-group');
-    if (group) {
-      const sub = group.querySelector('.grade-subgroup');
-      const toggle = group.querySelector('.grade-group-toggle');
-      const selectedInGroup = !!sub.querySelector('[aria-selected="true"]');
-      sub.hidden = !selectedInGroup;
-      toggle.setAttribute('aria-expanded', String(selectedInGroup));
+    // Open upward when there isn't room below the trigger.
+    box.classList.remove('opens-up');
+    const below = window.innerHeight - trigger.getBoundingClientRect().bottom;
+    if (below < box.offsetHeight + 12 && trigger.getBoundingClientRect().top > below) {
+      box.classList.add('opens-up');
     }
-    const selected = box.querySelector('[aria-selected="true"]') || box.firstElementChild;
+    const selected = box.querySelector('[aria-selected="true"]') || box.querySelector('.grade-option');
     setActiveOption(box, selected);
   }
+}
+
+let typeBuffer = '';
+let typeTimer = null;
+
+// Typing "A" then "D" quickly reaches AD; a pause starts over.
+function typeaheadMatch(box, key) {
+  clearTimeout(typeTimer);
+  typeBuffer += key.toUpperCase();
+  typeTimer = setTimeout(() => {
+    typeBuffer = '';
+  }, 700);
+  const opts = Array.from(box.querySelectorAll('.grade-option')).filter(
+    (o) => o.dataset.value !== 'NO_GRADE'
+  );
+  return (
+    opts.find((o) => o.dataset.value === typeBuffer) ||
+    opts.find((o) => o.dataset.value.startsWith(typeBuffer)) ||
+    null
+  );
 }
 
 function closeDropdown() {
@@ -672,15 +821,6 @@ function navItems(box) {
   );
 }
 
-function toggleGradeGroup(toggle) {
-  const group = toggle.closest('.grade-group');
-  const sub = group.querySelector('.grade-subgroup');
-  const nowExpanded = sub.hidden;
-  sub.hidden = !nowExpanded;
-  toggle.setAttribute('aria-expanded', String(nowExpanded));
-  return nowExpanded;
-}
-
 function selectGrade(wrapper, value) {
   const c = findCourse(wrapper.dataset.semesterId, wrapper.dataset.courseId);
   if (!c) return;
@@ -694,10 +834,15 @@ function selectGrade(wrapper, value) {
   trigger.classList.toggle('no-grade-text', value === 'NO_GRADE');
   const row = wrapper.closest('.course-row');
   if (row) {
-    const non = isNonFactoredGrade(value);
-    row.classList.toggle('is-non-factored', non);
-    const hint = row.querySelector('.grade-nonfactor-hint');
-    if (hint) hint.hidden = !non;
+    const factor = factorStatus(value);
+    row.classList.remove('is-factored', 'is-unfactored', 'is-ungraded');
+    row.classList.add(`is-${factor.key}`);
+    markChanged();
+    const nameInput = row.querySelector('.course-name-input');
+    trigger.setAttribute(
+      'aria-label',
+      `Grade for ${(nameInput && nameInput.value) || 'this course'}: ${gradeLabel(value)}`
+    );
   }
   wrapper.querySelectorAll('.grade-option').forEach((o) => {
     o.setAttribute('aria-selected', o.dataset.value === value);
@@ -708,20 +853,6 @@ function selectGrade(wrapper, value) {
 }
 
 listEl.addEventListener('click', (e) => {
-  const toggle = e.target.closest('.grade-group-toggle');
-  if (toggle) {
-    const expanded = toggleGradeGroup(toggle);
-    if (expanded) {
-      const box = toggle.closest('.grade-listbox');
-      const firstSub = toggle
-        .closest('.grade-group')
-        .querySelector('.grade-subgroup .grade-option');
-      setActiveOption(box, firstSub);
-    } else {
-      setActiveOption(toggle.closest('.grade-listbox'), toggle);
-    }
-    return;
-  }
   const opt = e.target.closest('.grade-option');
   if (opt) {
     const wrapper = opt.closest('.grade-select');
@@ -731,10 +862,17 @@ listEl.addEventListener('click', (e) => {
 
 listEl.addEventListener('keydown', (e) => {
   const trigger = e.target.closest('.course-grade-select');
+  const typed = /^[a-z]$/i.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey;
   if (trigger && !openDropdown) {
     if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) {
       e.preventDefault();
       toggleDropdown(trigger.closest('.grade-select'));
+    } else if (typed) {
+      // Like a native select: typing a grade picks it without opening the menu.
+      e.preventDefault();
+      const wrapper = trigger.closest('.grade-select');
+      const match = typeaheadMatch(wrapper.querySelector('.grade-listbox'), e.key);
+      if (match) selectGrade(wrapper, match.dataset.value);
     }
     return;
   }
@@ -744,7 +882,23 @@ listEl.addEventListener('keydown', (e) => {
   const current = box.querySelector('.grade-nav-item.active');
   let idx = options.indexOf(current);
 
-  if (e.key === 'ArrowDown') {
+  if (typed) {
+    e.preventDefault();
+    const match = typeaheadMatch(box, e.key);
+    if (match) setActiveOption(box, match);
+  } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+    // Move between the Factored and Not factored columns at the same row.
+    e.preventDefault();
+    const cols = Array.from(box.querySelectorAll('.grade-col'));
+    const col = current && current.closest('.grade-col');
+    const ci = cols.indexOf(col);
+    const target = cols[ci + (e.key === 'ArrowRight' ? 1 : -1)];
+    if (ci !== -1 && target) {
+      const row = Array.from(col.querySelectorAll('.grade-option')).indexOf(current);
+      const opts = target.querySelectorAll('.grade-option');
+      setActiveOption(box, opts[Math.min(row, opts.length - 1)]);
+    }
+  } else if (e.key === 'ArrowDown') {
     e.preventDefault();
     setActiveOption(box, options[Math.min(idx + 1, options.length - 1)]);
   } else if (e.key === 'ArrowUp') {
@@ -753,28 +907,34 @@ listEl.addEventListener('keydown', (e) => {
   } else if (e.key === 'Enter' || e.key === ' ') {
     e.preventDefault();
     if (!current) return;
-    if (current.classList.contains('grade-group-toggle')) {
-      const expanded = toggleGradeGroup(current);
-      if (expanded) {
-        const firstSub = current
-          .closest('.grade-group')
-          .querySelector('.grade-subgroup .grade-option');
-        setActiveOption(box, firstSub || current);
-      }
-    } else {
-      selectGrade(openDropdown, current.dataset.value);
-    }
+    selectGrade(openDropdown, current.dataset.value);
+  } else if (e.key === 'Home' || e.key === 'End') {
+    e.preventDefault();
+    setActiveOption(box, e.key === 'Home' ? options[0] : options[options.length - 1]);
   } else if (e.key === 'Escape') {
     e.preventDefault();
     const trig = openDropdown.querySelector('.course-grade-select');
     closeDropdown();
     trig.focus();
+  } else if (e.key === 'Tab') {
+    closeDropdown();
   }
 });
 
 document.addEventListener('click', (e) => {
   if (openDropdown && !e.target.closest('.grade-select')) closeDropdown();
 });
+// A scrolled-away trigger would leave the menu floating under the sticky band.
+for (const target of [window, scrollArea]) {
+  if (!target) continue;
+  target.addEventListener(
+    'scroll',
+    () => {
+      if (openDropdown) closeDropdown();
+    },
+    { passive: true }
+  );
+}
 
 function commitSemesterOrder() {
   const ids = Array.from(listEl.querySelectorAll(':scope > .semester-card')).map(
@@ -958,27 +1118,38 @@ function startAutoScroll() {
     const y = dragState.lastClientY;
     const maxScroll = scrollArea.scrollHeight - scrollArea.clientHeight;
     let delta = 0;
-
     if (maxScroll > 0) {
       const topGap = y - rect.top;
       const bottomGap = rect.bottom - y;
       if (topGap < AUTOSCROLL_EDGE && scrollArea.scrollTop > 0) {
-        const strength = Math.min(1, (AUTOSCROLL_EDGE - topGap) / AUTOSCROLL_EDGE);
-        delta = -Math.ceil(strength * AUTOSCROLL_MAX);
+        delta = -Math.ceil(Math.min(1, (AUTOSCROLL_EDGE - topGap) / AUTOSCROLL_EDGE) * AUTOSCROLL_MAX);
       } else if (bottomGap < AUTOSCROLL_EDGE && scrollArea.scrollTop < maxScroll) {
-        const strength = Math.min(1, (AUTOSCROLL_EDGE - bottomGap) / AUTOSCROLL_EDGE);
-        delta = Math.ceil(strength * AUTOSCROLL_MAX);
+        delta = Math.ceil(Math.min(1, (AUTOSCROLL_EDGE - bottomGap) / AUTOSCROLL_EDGE) * AUTOSCROLL_MAX);
       }
     }
-
+    // On phones the list doesn't scroll on its own; the page does, under the
+    // pinned QPA header.
+    let scrollPage = false;
+    if (maxScroll <= 0) {
+      const top = bandEl ? bandEl.getBoundingClientRect().bottom : 0;
+      const pageMax = document.documentElement.scrollHeight - window.innerHeight;
+      const topGap = y - top;
+      const bottomGap = window.innerHeight - y;
+      if (topGap < AUTOSCROLL_EDGE && window.scrollY > 0) {
+        delta = -Math.ceil(Math.min(1, (AUTOSCROLL_EDGE - topGap) / AUTOSCROLL_EDGE) * AUTOSCROLL_MAX);
+      } else if (bottomGap < AUTOSCROLL_EDGE && window.scrollY < pageMax) {
+        delta = Math.ceil(Math.min(1, (AUTOSCROLL_EDGE - bottomGap) / AUTOSCROLL_EDGE) * AUTOSCROLL_MAX);
+      }
+      scrollPage = true;
+    }
     if (delta !== 0) {
-      scrollArea.scrollTop += delta;
+      if (scrollPage) window.scrollBy(0, delta);
+      else scrollArea.scrollTop += delta;
       updateInsertion(y);
       if (dragState.floating) {
         dragState.floating.style.top = y - dragState.grabOffsetY + 'px';
       }
     }
-
     dragState.autoScrollRaf = requestAnimationFrame(step);
   };
   dragState.autoScrollRaf = requestAnimationFrame(step);
@@ -1055,7 +1226,9 @@ listEl.addEventListener('keydown', (e) => {
 
   if (handle.dataset.action === 'drag-semester') {
     const idx = semesters.findIndex((s) => s.id === handle.dataset.semesterId);
-    if (idx === -1 || !moveItemInArray(semesters, idx, idx + dir)) return;
+    if (idx === -1 || idx + dir < 0 || idx + dir >= semesters.length) return;
+    pushHistory();
+    moveItemInArray(semesters, idx, idx + dir);
     save();
     render();
     focusHandle(`.semester-drag-handle[data-semester-id="${cssId(handle.dataset.semesterId)}"]`);
@@ -1063,7 +1236,9 @@ listEl.addEventListener('keydown', (e) => {
     const s = findSemester(handle.dataset.semesterId);
     if (!s) return;
     const idx = s.courses.findIndex((c) => c.id === handle.dataset.courseId);
-    if (idx === -1 || !moveItemInArray(s.courses, idx, idx + dir)) return;
+    if (idx === -1 || idx + dir < 0 || idx + dir >= s.courses.length) return;
+    pushHistory();
+    moveItemInArray(s.courses, idx, idx + dir);
     save();
     render();
     focusHandle(`.course-drag-handle[data-course-id="${cssId(handle.dataset.courseId)}"]`);
@@ -1173,6 +1348,7 @@ if (clearAllBtn) {
       'Delete all semesters and courses? You can undo this afterward.'
     );
     if (!proceed) return;
+    markChanged();
     mutate(() => {
       semesters = [];
     });
@@ -1181,6 +1357,7 @@ if (clearAllBtn) {
       description: 'Every semester and course has been removed.',
       action: { label: 'Undo', onClick: undo },
     });
+    listEl.focus({ preventScroll: true });
   });
 }
 
@@ -1196,17 +1373,13 @@ function setImporting(isImporting, progressText) {
   const buttons = [importBtn, listEl.querySelector('[data-action="empty-import"]')].filter(
     Boolean
   );
-  const labelText = !isImporting
-    ? ' Import from Academic Record'
-    : progressText
-      ? ` ${progressText}`
-      : ' Importing…';
   for (const btn of buttons) {
     btn.disabled = isImporting;
-    const label = btn.childNodes[btn.childNodes.length - 1];
-    if (label && label.nodeType === Node.TEXT_NODE) {
-      label.textContent = labelText;
-    }
+    btn.setAttribute('aria-busy', String(isImporting));
+    const label = btn.querySelector('.btn-label');
+    if (!label) continue;
+    if (!label.dataset.idle) label.dataset.idle = label.textContent;
+    label.textContent = isImporting ? progressText || 'Reading…' : label.dataset.idle;
   }
 }
 
@@ -1248,6 +1421,7 @@ fileInput.addEventListener('change', async (event) => {
     if (newSemesters.some((sem) => sem.courses.length === 0)) {
       throw new Error('Some semesters came through empty.');
     }
+    markChanged();
     mutate(() => {
       semesters = newSemesters;
     });
@@ -1290,15 +1464,55 @@ fileInput.addEventListener('change', async (event) => {
       description: (() => {
         const message =
           error instanceof Error ? error.message : 'Couldn’t read that PDF.';
-        if (/SIO/i.test(message)) return message;
-        return `${message} Use a CMU academic record PDF from SIO (Student Information Online).`;
+        const hint =
+          'Use the Unofficial Academic Record PDF from SIO.';
+        if (/No semesters|No courses/.test(message)) {
+          return `That PDF doesn’t look like a CMU academic record. ${hint}`;
+        }
+        return `${message} ${hint}`;
       })(),
       variant: 'destructive',
+      action: { label: 'How it works', onClick: () => setHelp(true) },
     });
   } finally {
     setImporting(false);
     fileInput.value = '';
   }
+});
+
+const helpPanel = document.getElementById('help-panel');
+const helpToggle = document.getElementById('help-toggle');
+
+function setHelp(open) {
+  helpPanel.hidden = !open;
+  helpToggle.setAttribute('aria-expanded', String(open));
+  if (open) {
+    helpPanel.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    document.getElementById('help-title').setAttribute('tabindex', '-1');
+    document.getElementById('help-title').focus({ preventScroll: true });
+  }
+}
+
+helpToggle.addEventListener('click', () => setHelp(helpPanel.hidden));
+document.getElementById('help-close').addEventListener('click', () => {
+  setHelp(false);
+  helpToggle.focus();
+});
+helpPanel.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    setHelp(false);
+    helpToggle.focus();
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== '?' || e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target;
+  if (t.closest && t.closest('input, textarea, [contenteditable="true"], dialog[open]')) return;
+  e.preventDefault();
+  const opening = helpPanel.hidden;
+  setHelp(opening);
+  if (!opening) helpToggle.focus();
 });
 
 document.addEventListener('keydown', (e) => {
